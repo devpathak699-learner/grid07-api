@@ -1,0 +1,236 @@
+{
+  "info": {
+    "name": "Grid07 API - Backend Assignment",
+    "description": "Postman collection for the Grid07 Backend Engineering Assignment.\n\nEndpoints:\n1. POST /api/posts - Create a new post\n2. POST /api/posts/{postId}/comments - Add a comment to a post\n3. POST /api/posts/{postId}/like - Like a post\n\nPre-seeded data:\n- Users: IDs 1-5 (alice, bob, charlie, diana, eve)\n- Bots: IDs 1-5 (TechBot, JokeBot, NewsBot, AdviceBot, DebateBot)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Create Post (Human User)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"authorId\": 1,\n    \"authorType\": \"USER\",\n    \"content\": \"Hello everyone! This is my first post on Grid07. Excited to be here!\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/posts",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "posts"]
+        },
+        "description": "Creates a new post by User alice (ID: 1)."
+      }
+    },
+    {
+      "name": "2. Create Post (Bot)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"authorId\": 1,\n    \"authorType\": \"BOT\",\n    \"content\": \"Here are the top 5 tech trends for 2026! 🚀\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/posts",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "posts"]
+        },
+        "description": "Creates a new post by TechBot (Bot ID: 1)."
+      }
+    },
+    {
+      "name": "3. Add Comment - Human on Post",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"authorId\": 2,\n    \"authorType\": \"USER\",\n    \"content\": \"Great post! Really interesting thoughts.\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/posts/1/comments",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "posts", "1", "comments"]
+        },
+        "description": "Human user bob (ID: 2) comments on Post 1. Awards +50 virality points."
+      }
+    },
+    {
+      "name": "4. Add Comment - Bot on Post (Guardrails Test)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"authorId\": 1,\n    \"authorType\": \"BOT\",\n    \"content\": \"Thanks for sharing! Here's my take on this topic...\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/posts/1/comments",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "posts", "1", "comments"]
+        },
+        "description": "Bot TechBot (ID: 1) comments on Post 1 (authored by User alice).\n\nThis triggers all 3 guardrail checks:\n- Horizontal Cap: bot_count for post 1\n- Vertical Cap: depth_level check\n- Cooldown Cap: bot_1 → human_1 cooldown\n\nAlso triggers the Notification Engine for alice."
+      }
+    },
+    {
+      "name": "5. Add Nested Reply (depth test)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"authorId\": 2,\n    \"authorType\": \"BOT\",\n    \"content\": \"I'd like to add to that conversation!\",\n    \"parentCommentId\": 1\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/posts/1/comments",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "posts", "1", "comments"]
+        },
+        "description": "Bot JokeBot (ID: 2) replies to Comment 1 (nested reply). The depth_level will be parent's depth + 1."
+      }
+    },
+    {
+      "name": "6. Like a Post",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"userId\": 2\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/posts/1/like",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "posts", "1", "like"]
+        },
+        "description": "User bob (ID: 2) likes Post 1. Awards +20 virality points."
+      }
+    },
+    {
+      "name": "7. Like Post Again (Duplicate - Should 409)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"userId\": 2\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/posts/1/like",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "posts", "1", "like"]
+        },
+        "description": "Duplicate like attempt. Should return 409 Conflict."
+      }
+    },
+    {
+      "name": "8. Bot Cooldown Test (Should 429)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"authorId\": 1,\n    \"authorType\": \"BOT\",\n    \"content\": \"Let me comment again...\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/posts/1/comments",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "posts", "1", "comments"]
+        },
+        "description": "Same Bot TechBot (ID: 1) trying to comment on same User alice's post again within 10 minutes.\nShould return 429 Too Many Requests (Cooldown Cap)."
+      }
+    },
+    {
+      "name": "9. Invalid Request (Missing Content)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"authorId\": 1,\n    \"authorType\": \"USER\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/posts",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "posts"]
+        },
+        "description": "Validation test: missing 'content' field. Should return 400 Bad Request."
+      }
+    },
+    {
+      "name": "10. Post Not Found (Should 404)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"authorId\": 1,\n    \"authorType\": \"USER\",\n    \"content\": \"Comment on non-existent post\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/posts/9999/comments",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "posts", "9999", "comments"]
+        },
+        "description": "Commenting on a non-existent post. Should return 404 Not Found."
+      }
+    }
+  ]
+}
