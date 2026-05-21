@@ -6,6 +6,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
@@ -31,10 +32,9 @@ public class NotificationSweeper {
      * Scheduled task: runs every 5 minutes (300,000 ms).
      *
      * For each user with pending notifications:
-     * 1. Pop all messages from their Redis list
+     * 1. Pop all messages from their Redis list, which also clears it
      * 2. Extract the first bot name for the summary
      * 3. Log a summarized notification
-     * 4. Clear the Redis list
      */
     @Scheduled(fixedRate = 300000)
     public void sweepPendingNotifications() {
@@ -52,10 +52,9 @@ public class NotificationSweeper {
             // Extract userId from key pattern "user:{userId}:pending_notifs"
             String userId = key.split(":")[1];
 
-            // Get all pending notifications
-            List<String> notifications = redisTemplate.opsForList().range(key, 0, -1);
+            List<String> notifications = popAll(key);
 
-            if (notifications == null || notifications.isEmpty()) {
+            if (notifications.isEmpty()) {
                 continue;
             }
 
@@ -74,12 +73,27 @@ public class NotificationSweeper {
                         botName, count - 1, userId);
             }
 
-            // Clear the Redis list for this user
-            redisTemplate.delete(key);
             log.info("Cleared {} pending notifications for User {}", count, userId);
         }
 
         log.info("=== Notification Sweeper Complete ===");
+    }
+
+    /**
+     * Pop the messages waiting right now, one at a time. Each pop reads and removes a message
+     * in a single step, so one that arrives during the sweep stays in the list for next time.
+     */
+    private List<String> popAll(String key) {
+        List<String> notifications = new ArrayList<>();
+        Long waiting = redisTemplate.opsForList().size(key);
+        for (long i = 0; waiting != null && i < waiting; i++) {
+            String notification = redisTemplate.opsForList().leftPop(key);
+            if (notification == null) {
+                break;
+            }
+            notifications.add(notification);
+        }
+        return notifications;
     }
 
     /**
