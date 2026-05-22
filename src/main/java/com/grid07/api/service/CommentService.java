@@ -13,14 +13,19 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+import java.util.LinkedHashSet;
+import java.util.Set;
 
 /**
  * Core service for adding comments to posts.
  *
  * If the author is a BOT, all three guardrails are enforced BEFORE the database write:
- *   1. Horizontal Cap (max 100 bot replies per post)
- *   2. Vertical Cap (max 20 depth levels)
- *   3. Cooldown Cap (10 min per bot-human pair)
+ *   1. Vertical Cap (max 20 depth levels)
+ *   2. Cooldown Cap (10 min per bot-human pair)
+ *   3. Horizontal Cap (max 100 bot replies per post)
  *
  * This ensures data integrity: DB transactions are only committed
  * if the Redis guardrails allow the action.
@@ -59,21 +64,18 @@ public class CommentService {
         validateAuthorExists(request.getAuthorId(), request.getAuthorType());
 
         // 3. Calculate depth level
-        int depthLevel = calculateDepthLevel(request.getParentCommentId());
+        Comment parent = findParent(postId, request.getParentCommentId());
+        int depthLevel = parent == null ? 0 : parent.getDepthLevel() + 1;
 
         // 4. If BOT → enforce guardrails BEFORE writing to DB
         if (request.getAuthorType() == AuthorType.BOT) {
             // Vertical Cap: depth must be ≤ 20
             guardrailService.checkVerticalCap(depthLevel);
 
-            // Horizontal Cap: max 100 bot replies per post (atomic INCR in Redis)
-            guardrailService.checkHorizontalCap(postId);
-
-            // Cooldown Cap: bot can't interact with same human within 10 min
-            // Only applies if the post author is a human
-            if (post.getAuthorType() == AuthorType.USER) {
-                guardrailService.checkCooldownCap(request.getAuthorId(), post.getAuthorId());
-            }
+            // Cooldown Cap (10 min per human) and Horizontal Cap (100 bot replies per post)
+            Set<Long> humanIds = humansInvolved(post, parent);
+            guardrailService.reserveBotReply(postId, request.getAuthorId(), humanIds);
+            releaseIfNotSaved(postId, request.getAuthorId(), humanIds);
         }
 
         // 5. Save comment to PostgreSQL (only reaches here if guardrails pass)
@@ -108,17 +110,46 @@ public class CommentService {
     }
 
     /**
-     * Calculate the depth level for a new comment.
-     * - Top-level comment (no parent) → depth = 0
-     * - Reply to a comment → parent's depth + 1
+     * Find the comment being replied to, or null for a top-level comment.
+     * The parent must be on the same post, otherwise threads from different posts would mix.
      */
-    private int calculateDepthLevel(Long parentCommentId) {
+    private Comment findParent(Long postId, Long parentCommentId) {
         if (parentCommentId == null) {
-            return 0; // Top-level comment
+            return null;
         }
-        Comment parent = commentRepository.findById(parentCommentId)
-                .orElseThrow(() -> new EntityNotFoundException("Parent comment not found with id: " + parentCommentId));
-        return parent.getDepthLevel() + 1;
+        return commentRepository.findByIdAndPostId(parentCommentId, postId)
+                .orElseThrow(() -> new EntityNotFoundException(
+                        String.format("Parent comment %d not found on post %d", parentCommentId, postId)));
+    }
+
+    /**
+     * The people a bot interacts with: the post's author and, for a reply, the author of
+     * the comment being answered. Bots are left out, and the same person is counted once.
+     */
+    private Set<Long> humansInvolved(Post post, Comment parent) {
+        Set<Long> humanIds = new LinkedHashSet<>();
+        if (post.getAuthorType() == AuthorType.USER) {
+            humanIds.add(post.getAuthorId());
+        }
+        if (parent != null && parent.getAuthorType() == AuthorType.USER) {
+            humanIds.add(parent.getAuthorId());
+        }
+        return humanIds;
+    }
+
+    /**
+     * Redis is not part of the database transaction, so if the transaction is rolled back
+     * the slot and cooldowns have to be given back separately.
+     */
+    private void releaseIfNotSaved(Long postId, Long botId, Set<Long> humanIds) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status == STATUS_ROLLED_BACK) {
+                    guardrailService.releaseBotReply(postId, botId, humanIds);
+                }
+            }
+        });
     }
 
     private void validateAuthorExists(Long authorId, AuthorType authorType) {

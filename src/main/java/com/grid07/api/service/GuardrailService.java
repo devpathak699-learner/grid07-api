@@ -7,6 +7,9 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
 
 /**
  * Phase 2 - Part B: Atomic Guardrails using Redis.
@@ -42,6 +45,42 @@ public class GuardrailService {
     private static final String COOLDOWN_KEY = "cooldown:bot_%d:human_%d";
 
     /**
+     * Reserve everything a bot needs before its comment is saved: a cooldown for each
+     * person it is interacting with, and one of the post's 100 reply slots.
+     *
+     * Either everything is reserved or nothing is. The cooldown is checked first, so a
+     * blocked bot never uses up a slot. If the post is full, the new cooldowns are removed.
+     *
+     * @throws GuardrailViolationException if any limit is reached
+     */
+    public void reserveBotReply(Long postId, Long botId, Set<Long> humanIds) {
+        List<Long> reserved = new ArrayList<>();
+        try {
+            for (Long humanId : humanIds) {
+                checkCooldownCap(botId, humanId);
+                reserved.add(humanId);
+            }
+            checkHorizontalCap(postId);
+        } catch (RuntimeException e) {
+            reserved.forEach(humanId -> releaseCooldown(botId, humanId));
+            throw e;
+        }
+    }
+
+    /**
+     * Undo reserveBotReply when the comment could not be saved.
+     */
+    public void releaseBotReply(Long postId, Long botId, Set<Long> humanIds) {
+        redisTemplate.opsForValue().decrement(String.format(BOT_COUNT_KEY, postId));
+        humanIds.forEach(humanId -> releaseCooldown(botId, humanId));
+        log.warn("Comment was not saved: released the reply slot on post {} for Bot {}", postId, botId);
+    }
+
+    private void releaseCooldown(Long botId, Long humanId) {
+        redisTemplate.delete(String.format(COOLDOWN_KEY, botId, humanId));
+    }
+
+    /**
      * HORIZONTAL CAP: Check if a post has reached the 100 bot reply limit.
      *
      * Thread-safety strategy:
@@ -53,7 +92,7 @@ public class GuardrailService {
      * @param postId the post to check
      * @throws GuardrailViolationException if the cap is exceeded
      */
-    public void checkHorizontalCap(Long postId) {
+    private void checkHorizontalCap(Long postId) {
         String key = String.format(BOT_COUNT_KEY, postId);
         Long currentCount = redisTemplate.opsForValue().increment(key);
 
@@ -99,7 +138,7 @@ public class GuardrailService {
      * @param humanId the human being interacted with
      * @throws GuardrailViolationException if cooldown is still active
      */
-    public void checkCooldownCap(Long botId, Long humanId) {
+    private void checkCooldownCap(Long botId, Long humanId) {
         String key = String.format(COOLDOWN_KEY, botId, humanId);
         Boolean wasSet = redisTemplate.opsForValue().setIfAbsent(key, "1", COOLDOWN_DURATION);
 
