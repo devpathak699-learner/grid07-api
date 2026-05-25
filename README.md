@@ -48,6 +48,18 @@ Import the Postman collection:
 grid07-api.postman_collection.json
 ```
 
+### 4. Run the Automated Tests
+
+```bash
+# Windows
+.\mvnw.cmd test
+
+# Linux/Mac
+./mvnw test
+```
+
+The tests use an in-memory H2 database and start their own local Redis, so Docker is not needed. They cover 200 simultaneous bot replies, cooldowns, thread depth, failed saves and notification batching.
+
 ## API Endpoints
 
 | Method | Endpoint | Description |
@@ -188,6 +200,12 @@ if (Boolean.FALSE.equals(wasSet)) {
 }
 ```
 
+The cooldown covers the post's author and, for a reply, the author of the comment being answered.
+
+### Order of the Checks
+
+The cooldown is checked **before** the reply counter, so a blocked bot never uses up one of the 100 slots. If the post turns out to be full, or the database cannot save the comment, the reserved slot and cooldowns are released.
+
 ### Statelessness Guarantee
 
 - **Zero in-memory state**: No `HashMap`, `ConcurrentHashMap`, `static` variables, or `AtomicInteger` anywhere in the codebase
@@ -223,7 +241,7 @@ Redis List    Set 15-min cooldown key
   ```
   Summarized Push Notification: Bot TechBot and 3 others interacted with your posts. [User ID: 1]
   ```
-- Clears the Redis list
+- Each pop reads and removes a message in one step, so a message that arrives during a sweep stays queued for the next one
 
 ## Virality Score
 
